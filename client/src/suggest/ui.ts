@@ -1,5 +1,5 @@
 import type { Idea } from "./types";
-import { parseVoteToken, isTokenExpired, extractHashToken, extractHashState, createSigninState, consumeSigninState, getStoredToken, saveStoredToken, removeStoredToken, signinUrl as signinLink } from "./token";
+import { acceptReturnedToken, createSigninState, getStoredToken, saveStoredToken, removeStoredToken, signinUrl as signinLink } from "./token";
 import { findSimilarIdeas } from "./similar";
 import { selectLatestIdeas, formatRelativeTime, mergePolledIdeas } from "./feed";
 import { createSyntheticAgent } from "./synthetic";
@@ -168,13 +168,10 @@ export class SuggestManager {
     const hash = window.location.hash;
     if (!hash.includes("suggest-token=")) return;
     try {
-      const token = extractHashToken(hash);
-      const state = extractHashState(hash);
-      const payload = token ? parseVoteToken(token) : null;
-      const stateOk = payload ? consumeSigninState(payload.product, state) : false;
-      if (token && payload && stateOk && !isTokenExpired(payload)) {
-        saveStoredToken(payload.product, token);
-        this.notices.delete(payload.product);
+      const accepted = acceptReturnedToken(hash);
+      if (accepted) {
+        saveStoredToken(accepted.product, accepted.token);
+        this.notices.delete(accepted.product);
         this.notices.delete(ANY_PRODUCT);
       } else {
         this.notices.set(ANY_PRODUCT, "Sign-in did not work, please try again.");
@@ -203,8 +200,8 @@ export class SuggestManager {
 
   /** Goes to the product's sign-in, keeping the visitor's unsent text for when they come back. */
   private goSignin(product: string, voteUrl: unknown): void {
-    const state = createSigninState(product);
-    const href = signinUrl(voteUrl, state);
+    if (!signinUrl(voteUrl)) return;
+    const href = signinUrl(voteUrl, createSigninState(product));
     if (!href) return;
     try {
       if (this.suggestTextarea.value.trim()) sessionStorage.setItem(DRAFT_KEY, this.suggestTextarea.value);

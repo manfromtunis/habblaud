@@ -111,6 +111,19 @@ export function consumeSigninState(product: string, state: string | null): boole
   }
 }
 
+/** The token from a sign-in return fragment, accepted only with the matching one-time state; null otherwise. */
+export function acceptReturnedToken(
+  hash: string,
+  nowSec: number = Date.now() / 1000
+): { product: string; token: string } | null {
+  const token = extractHashToken(hash);
+  const payload = token ? parseVoteToken(token) : null;
+  if (!token || !payload) return null;
+  if (!consumeSigninState(payload.product, extractHashState(hash))) return null;
+  if (isTokenExpired(payload, nowSec)) return null;
+  return { product: payload.product, token };
+}
+
 export function getStoredToken(product: string, nowSec: number = Date.now() / 1000): string | null {
   try {
     if (typeof sessionStorage === "undefined") return null;

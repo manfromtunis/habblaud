@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   parseVoteToken,
   isTokenExpired,
@@ -6,6 +6,7 @@ import {
   extractHashState,
   createSigninState,
   consumeSigninState,
+  acceptReturnedToken,
   getStoredToken,
   saveStoredToken,
   removeStoredToken,
@@ -146,6 +147,10 @@ describe("extractHashState", () => {
 
 describe("sign-in CSRF state", () => {
   const store = new Map<string, string>();
+  const realStorage = globalThis.sessionStorage;
+  afterEach(() => {
+    globalThis.sessionStorage = realStorage;
+  });
   beforeEach(() => {
     store.clear();
     // @ts-expect-error mock sessionStorage
@@ -221,5 +226,34 @@ describe("sign-in CSRF state", () => {
 
     expect(createSigninState("alpha")).toBeNull();
     expect(consumeSigninState("alpha", "some-state")).toBe(false);
+  });
+
+  describe("acceptReturnedToken", () => {
+    const tok = (product: string, exp = 2_000_000_000) =>
+      `${b64url(JSON.stringify({ product, uid: "u1", exp }))}.${b64url("sig")}`;
+    const hash = (token: string, state?: string | null) =>
+      `#suggest-token=${encodeURIComponent(token)}` + (state ? `&suggest-state=${state}` : "");
+
+    it("accepts a token with the matching state, once", () => {
+      const state = createSigninState("alpha");
+      const token = tok("alpha");
+      expect(acceptReturnedToken(hash(token, state), 1000)).toEqual({ product: "alpha", token });
+      expect(acceptReturnedToken(hash(token, state), 1000)).toBeNull();
+    });
+
+    it("rejects a token with no state, a wrong state, or another product's state", () => {
+      createSigninState("alpha");
+      expect(acceptReturnedToken(hash(tok("alpha")), 1000)).toBeNull();
+      createSigninState("alpha");
+      expect(acceptReturnedToken(hash(tok("alpha"), "x".repeat(32)), 1000)).toBeNull();
+      const betaState = createSigninState("beta");
+      expect(acceptReturnedToken(hash(tok("alpha"), betaState), 1000)).toBeNull();
+    });
+
+    it("rejects an expired token and a malformed one", () => {
+      const state = createSigninState("alpha");
+      expect(acceptReturnedToken(hash(tok("alpha", 500), state), 1000)).toBeNull();
+      expect(acceptReturnedToken("#suggest-token=garbage&suggest-state=abc", 1000)).toBeNull();
+    });
   });
 });
