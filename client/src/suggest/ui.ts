@@ -1,5 +1,5 @@
 import type { Idea } from "./types";
-import { parseVoteToken, isTokenExpired, extractHashToken, getStoredToken, saveStoredToken, removeStoredToken, signinUrl as signinLink } from "./token";
+import { acceptReturnedToken, createSigninState, getStoredToken, saveStoredToken, removeStoredToken, signinUrl as signinLink } from "./token";
 import { findSimilarIdeas } from "./similar";
 import { selectLatestIdeas, formatRelativeTime, mergePolledIdeas } from "./feed";
 import { createSyntheticAgent } from "./synthetic";
@@ -36,8 +36,8 @@ export interface SuggestManagerOptions {
 }
 
 /** The product's sign-in link, coming back to this page; null unless voteUrl is https. */
-function signinUrl(voteUrl: unknown): string | null {
-  return signinLink(voteUrl, window.location.origin + window.location.pathname);
+function signinUrl(voteUrl: unknown, state?: string | null): string | null {
+  return signinLink(voteUrl, window.location.origin + window.location.pathname, state);
 }
 
 const DRAFT_KEY = "suggest-draft";
@@ -168,11 +168,10 @@ export class SuggestManager {
     const hash = window.location.hash;
     if (!hash.includes("suggest-token=")) return;
     try {
-      const token = extractHashToken(hash);
-      const payload = token ? parseVoteToken(token) : null;
-      if (token && payload && !isTokenExpired(payload)) {
-        saveStoredToken(payload.product, token);
-        this.notices.delete(payload.product);
+      const accepted = acceptReturnedToken(hash);
+      if (accepted) {
+        saveStoredToken(accepted.product, accepted.token);
+        this.notices.delete(accepted.product);
         this.notices.delete(ANY_PRODUCT);
       } else {
         this.notices.set(ANY_PRODUCT, "Sign-in did not work, please try again.");
@@ -200,7 +199,10 @@ export class SuggestManager {
   }
 
   /** Goes to the product's sign-in, keeping the visitor's unsent text for when they come back. */
-  private goSignin(href: string): void {
+  private goSignin(product: string, voteUrl: unknown): void {
+    if (!signinUrl(voteUrl)) return;
+    const href = signinUrl(voteUrl, createSigninState(product));
+    if (!href) return;
     try {
       if (this.suggestTextarea.value.trim()) sessionStorage.setItem(DRAFT_KEY, this.suggestTextarea.value);
     } catch {
@@ -679,7 +681,8 @@ export class SuggestManager {
     const productKey = this.activeProductTab;
     const prodName = this.currentFeed.products[productKey]?.name ?? productKey;
     const token = getStoredToken(productKey);
-    const signinHref = token ? null : signinUrl(this.currentFeed.products[productKey]?.voteUrl);
+    const voteUrl = this.currentFeed.products[productKey]?.voteUrl;
+    const signinHref = token ? null : signinUrl(voteUrl);
 
     const notice = this.notices.get(productKey) ?? this.notices.get(ANY_PRODUCT);
     if (notice) this.boardAuthBar.append(el("span", "ideas-auth-notice", notice), " ");
@@ -692,7 +695,7 @@ export class SuggestManager {
       signinLink.href = signinHref;
       signinLink.addEventListener("click", (e) => {
         e.preventDefault();
-        this.goSignin(signinHref);
+        this.goSignin(productKey, voteUrl);
       });
 
       this.boardAuthBar.append(
@@ -782,8 +785,7 @@ export class SuggestManager {
   ): Promise<void> {
     const token = getStoredToken(idea.product);
     if (!token) {
-      const href = signinUrl(this.currentFeed.products[idea.product]?.voteUrl);
-      if (href) this.goSignin(href);
+      this.goSignin(idea.product, this.currentFeed.products[idea.product]?.voteUrl);
       return;
     }
 
