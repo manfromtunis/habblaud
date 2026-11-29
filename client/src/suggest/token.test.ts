@@ -246,6 +246,7 @@ describe("sign-in CSRF state", () => {
       expect(acceptReturnedToken(hash(tok("alpha")), 1000)).toBeNull();
       createSigninState("alpha");
       expect(acceptReturnedToken(hash(tok("alpha"), "x".repeat(32)), 1000)).toBeNull();
+      createSigninState("alpha");
       const betaState = createSigninState("beta");
       expect(acceptReturnedToken(hash(tok("alpha"), betaState), 1000)).toBeNull();
     });
@@ -253,6 +254,7 @@ describe("sign-in CSRF state", () => {
     it("rejects an expired token and a malformed one", () => {
       const state = createSigninState("alpha");
       expect(acceptReturnedToken(hash(tok("alpha", 500), state), 1000)).toBeNull();
+      expect(store.has("suggest-state-alpha")).toBe(false);
       expect(acceptReturnedToken("#suggest-token=garbage&suggest-state=abc", 1000)).toBeNull();
     });
   });
