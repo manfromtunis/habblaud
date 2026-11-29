@@ -81,13 +81,7 @@ const STATE_STORAGE_PREFIX = "suggest-state-";
 const STATE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 function generateState(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  let state = "";
-  for (let i = 0; i < bytes.length; i++) {
-    state += STATE_ALPHABET[bytes[i] & 63];
-  }
-  return state;
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => STATE_ALPHABET[b & 63]).join("");
 }
 
 /** Creates and stores a one-time CSRF state for a product's sign-in redirect; null if storage is unavailable. */
@@ -111,8 +105,7 @@ export function consumeSigninState(product: string, state: string | null): boole
     if (typeof sessionStorage === "undefined") return false;
     const expected = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
-    if (!expected || !state) return false;
-    return state === expected;
+    return !!expected && state === expected;
   } catch {
     return false;
   }

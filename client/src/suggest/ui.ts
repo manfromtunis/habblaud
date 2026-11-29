@@ -209,7 +209,7 @@ export class SuggestManager {
     try {
       if (this.suggestTextarea.value.trim()) sessionStorage.setItem(DRAFT_KEY, this.suggestTextarea.value);
     } catch {
-      // storage blocked: the draft is lost
+      // storage blocked: the draft is lost, sign-in still works
     }
     window.location.href = href;
   }
