@@ -52,14 +52,14 @@ export function isTokenExpired(
   return exp <= nowSec;
 }
 
-export function extractHashToken(hash: string): string | null {
+function extractHashParam(hash: string, key: string): string | null {
   if (!hash) return null;
   const cleaned = hash.startsWith("#") ? hash.slice(1) : hash;
-  const params = cleaned.split("&");
-  for (const p of params) {
-    if (p.startsWith("suggest-token=")) {
+  const prefix = `${key}=`;
+  for (const p of cleaned.split("&")) {
+    if (p.startsWith(prefix)) {
       try {
-        return decodeURIComponent(p.slice("suggest-token=".length));
+        return decodeURIComponent(p.slice(prefix.length));
       } catch {
         return null; // malformed escape
       }
@@ -68,7 +68,55 @@ export function extractHashToken(hash: string): string | null {
   return null;
 }
 
+export function extractHashToken(hash: string): string | null {
+  return extractHashParam(hash, "suggest-token");
+}
+
+export function extractHashState(hash: string): string | null {
+  return extractHashParam(hash, "suggest-state");
+}
+
 const STORAGE_PREFIX = "suggest-token-";
+const STATE_STORAGE_PREFIX = "suggest-state-";
+const STATE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function generateState(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let state = "";
+  for (let i = 0; i < bytes.length; i++) {
+    state += STATE_ALPHABET[bytes[i] & 63];
+  }
+  return state;
+}
+
+/** Creates and stores a one-time CSRF state for a product's sign-in redirect; null if storage is unavailable. */
+export function createSigninState(product: string): string | null {
+  if (!product) return null;
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const state = generateState();
+    sessionStorage.setItem(`${STATE_STORAGE_PREFIX}${product}`, state);
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+/** Verifies the returned state against the stored one for product, deleting the stored state either way. */
+export function consumeSigninState(product: string, state: string | null): boolean {
+  if (!product) return false;
+  const key = `${STATE_STORAGE_PREFIX}${product}`;
+  try {
+    if (typeof sessionStorage === "undefined") return false;
+    const expected = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    if (!expected || !state) return false;
+    return state === expected;
+  } catch {
+    return false;
+  }
+}
 
 export function getStoredToken(product: string, nowSec: number = Date.now() / 1000): string | null {
   try {
@@ -104,8 +152,8 @@ export function removeStoredToken(product: string): void {
   }
 }
 
-/** The product's sign-in link with returnTo as the return address; null unless voteUrl is an https URL. */
-export function signinUrl(voteUrl: unknown, returnTo: string): string | null {
+/** The product's sign-in link with returnTo (and optional state) as query parameters; null unless voteUrl is an https URL. */
+export function signinUrl(voteUrl: unknown, returnTo: string, state?: string | null): string | null {
   if (typeof voteUrl !== "string") return null;
   let url: URL;
   try {
@@ -115,5 +163,6 @@ export function signinUrl(voteUrl: unknown, returnTo: string): string | null {
   }
   if (url.protocol !== "https:") return null;
   url.searchParams.set("return", returnTo);
+  if (state) url.searchParams.set("state", state);
   return url.toString();
 }

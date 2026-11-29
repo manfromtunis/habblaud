@@ -3,6 +3,9 @@ import {
   parseVoteToken,
   isTokenExpired,
   extractHashToken,
+  extractHashState,
+  createSigninState,
+  consumeSigninState,
   getStoredToken,
   saveStoredToken,
   removeStoredToken,
@@ -110,6 +113,14 @@ describe("signinUrl", () => {
       "https://app.example.com/v?a=1&return=https%3A%2F%2Foffice.example.com%2F#x"
     );
   });
+  it("adds state when provided and keeps return", () => {
+    expect(signinUrl("https://app.example.com/vote", back, "state123")).toBe(
+      "https://app.example.com/vote?return=https%3A%2F%2Foffice.example.com%2F&state=state123"
+    );
+    expect(signinUrl("https://app.example.com/v?a=1#x", back, "state123")).toBe(
+      "https://app.example.com/v?a=1&return=https%3A%2F%2Foffice.example.com%2F&state=state123#x"
+    );
+  });
   it("refuses anything but an https URL", () => {
     for (const bad of ["javascript:alert(1)", "http://app.example.com/v", "data:text/html,x", "//app.example.com", "", 42, null, undefined]) {
       expect(signinUrl(bad, back)).toBeNull();
@@ -120,5 +131,95 @@ describe("signinUrl", () => {
 describe("extractHashToken", () => {
   it("returns null for a malformed escape instead of throwing", () => {
     expect(extractHashToken("#suggest-token=%E0%A4%A")).toBeNull();
+  });
+});
+
+describe("extractHashState", () => {
+  it("extracts suggest-state alongside suggest-token", () => {
+    expect(extractHashState("#suggest-token=tok&suggest-state=abc123")).toBe("abc123");
+    expect(extractHashState("#suggest-state=abc123&suggest-token=tok")).toBe("abc123");
+    expect(extractHashState("#suggest-token=tok")).toBeNull();
+    expect(extractHashState("")).toBeNull();
+    expect(extractHashState("#suggest-state=%E0%A4%A")).toBeNull();
+  });
+});
+
+describe("sign-in CSRF state", () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    // @ts-expect-error mock sessionStorage
+    globalThis.sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+  });
+
+  it("creates a 32-char URL-safe state and accepts a matching return", () => {
+    const state = createSigninState("alpha");
+    expect(state).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(store.get("suggest-state-alpha")).toBe(state);
+
+    const hash = `#suggest-token=${b64url(JSON.stringify({ product: "alpha", uid: "u1", exp: 2000000000 }))}.sig&suggest-state=${state}`;
+    const token = extractHashToken(hash);
+    const payload = token ? parseVoteToken(token) : null;
+    expect(payload?.product).toBe("alpha");
+    expect(consumeSigninState(payload!.product, extractHashState(hash))).toBe(true);
+  });
+
+  it("rejects missing state and deletes stored state", () => {
+    createSigninState("alpha");
+    expect(consumeSigninState("alpha", null)).toBe(false);
+    expect(store.has("suggest-state-alpha")).toBe(false);
+  });
+
+  it("rejects empty state and deletes stored state", () => {
+    createSigninState("alpha");
+    expect(consumeSigninState("alpha", "")).toBe(false);
+    expect(store.has("suggest-state-alpha")).toBe(false);
+  });
+
+  it("rejects wrong state and deletes stored state", () => {
+    createSigninState("alpha");
+    expect(consumeSigninState("alpha", "wrong-state")).toBe(false);
+    expect(store.has("suggest-state-alpha")).toBe(false);
+  });
+
+  it("consumes state on first use so a second use rejects", () => {
+    const state = createSigninState("alpha");
+    expect(consumeSigninState("alpha", state)).toBe(true);
+    expect(store.has("suggest-state-alpha")).toBe(false);
+    expect(consumeSigninState("alpha", state)).toBe(false);
+  });
+
+  it("does not let a state for product A accept a token for product B", () => {
+    const stateA = createSigninState("alpha");
+    const tokenB = `${b64url(JSON.stringify({ product: "beta", uid: "u1", exp: 2000000000 }))}.sig`;
+    const payloadB = parseVoteToken(tokenB);
+    expect(payloadB?.product).toBe("beta");
+
+    expect(consumeSigninState(payloadB!.product, stateA)).toBe(false);
+    // product A's state remains isolated
+    expect(consumeSigninState("alpha", stateA)).toBe(true);
+  });
+
+  it("rejects and never crashes when sessionStorage throws (private mode)", () => {
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("SecurityError");
+      },
+      removeItem: () => {
+        throw new Error("SecurityError");
+      },
+    };
+    // @ts-expect-error mock throwing sessionStorage
+    globalThis.sessionStorage = throwingStorage;
+
+    expect(createSigninState("alpha")).toBeNull();
+    expect(consumeSigninState("alpha", "some-state")).toBe(false);
   });
 });
